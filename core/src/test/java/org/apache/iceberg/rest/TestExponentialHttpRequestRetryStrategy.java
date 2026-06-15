@@ -57,6 +57,47 @@ public class TestExponentialHttpRequestRetryStrategy {
         .hasMessage("Cannot set retries to %s, the value must be positive", retries);
   }
 
+  @ParameterizedTest
+  @ValueSource(ints = {-1, 0})
+  public void invalidMaxBackoffMillis(int maxBackoffMillis) {
+    assertThatThrownBy(() -> new ExponentialHttpRequestRetryStrategy(5, maxBackoffMillis))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot set max backoff to %s ms, the value must be positive", maxBackoffMillis);
+  }
+
+  @Test
+  public void exponentialRetryWithCustomMaxBackoff() {
+    HttpRequestRetryStrategy strategy = new ExponentialHttpRequestRetryStrategy(10, 5000);
+    BasicHttpResponse response = new BasicHttpResponse(503, "Oopsie");
+
+    // 1s, 2s, 4s are below the 5s cap; 8s+ are capped at 5s
+    // upper bounds include ~10% jitter
+    assertThat(strategy.getRetryInterval(response, 1, null).toMilliseconds())
+        .isBetween(1000L, 2000L);
+    assertThat(strategy.getRetryInterval(response, 2, null).toMilliseconds())
+        .isBetween(2000L, 3000L);
+    assertThat(strategy.getRetryInterval(response, 3, null).toMilliseconds())
+        .isBetween(4000L, 5000L);
+    // execCount 4 and beyond: capped at 5000ms + ~10% jitter
+    assertThat(strategy.getRetryInterval(response, 4, null).toMilliseconds())
+        .isBetween(5000L, 5501L);
+    assertThat(strategy.getRetryInterval(response, 5, null).toMilliseconds())
+        .isBetween(5000L, 5501L);
+    assertThat(strategy.getRetryInterval(response, 10, null).toMilliseconds())
+        .isBetween(5000L, 5501L);
+  }
+
+  @Test
+  public void retryAfterHeaderTakesPriorityOverCustomMaxBackoff() {
+    HttpRequestRetryStrategy strategy = new ExponentialHttpRequestRetryStrategy(10, 5000);
+    HttpResponse response = new BasicHttpResponse(503, "Oopsie");
+    response.setHeader(HttpHeaders.RETRY_AFTER, "120");
+
+    // Positive Retry-After must override the custom max backoff
+    assertThat(strategy.getRetryInterval(response, 4, null).toSeconds()).isEqualTo(120L);
+  }
+
   @Test
   public void exponentialRetry() {
     HttpRequestRetryStrategy strategy = new ExponentialHttpRequestRetryStrategy(10);

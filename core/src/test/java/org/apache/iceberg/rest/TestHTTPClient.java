@@ -555,6 +555,48 @@ public class TestHTTPClient {
   }
 
   @Test
+  public void testMaxRetryBackoffMillisConfig() throws IOException {
+    // Default value: client builds successfully without the property
+    try (HTTPClient client =
+        HTTPClient.builder(ImmutableMap.of())
+            .uri(URI)
+            .withAuthSession(AuthSession.EMPTY)
+            .build()) {
+      assertThat(client).isNotNull();
+    }
+
+    // Custom value: property is read and passed to the retry strategy
+    try (HTTPClient client =
+        HTTPClient.builder(ImmutableMap.of(HTTPClient.REST_MAX_RETRY_BACKOFF_MS, "5000"))
+            .uri(URI)
+            .withAuthSession(AuthSession.EMPTY)
+            .build()) {
+      assertThat(client).isNotNull();
+    }
+  }
+
+  @Test
+  public void testInvalidMaxRetryBackoffMillis() {
+    assertThatThrownBy(
+            () ->
+                HTTPClient.builder(ImmutableMap.of(HTTPClient.REST_MAX_RETRY_BACKOFF_MS, "0"))
+                    .uri(URI)
+                    .withAuthSession(AuthSession.EMPTY)
+                    .build())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Cannot set max backoff to 0 ms, the value must be positive");
+
+    assertThatThrownBy(
+            () ->
+                HTTPClient.builder(ImmutableMap.of(HTTPClient.REST_MAX_RETRY_BACKOFF_MS, "-1"))
+                    .uri(URI)
+                    .withAuthSession(AuthSession.EMPTY)
+                    .build())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("Cannot set max backoff to -1 ms, the value must be positive");
+  }
+
+  @Test
   public void testCloseChild() throws IOException {
     AuthSession authSession = mock(AuthSession.class);
     try (RESTClient child = restClient.withAuthSession(authSession)) {
