@@ -226,6 +226,98 @@ public class TestKafkaMetadataTransform {
   }
 
   @Test
+  @DisplayName("separate instances should use their own configuration without cross-contamination")
+  public void testMultipleInstancesIndependent() {
+    SinkRecord schemaRecord =
+        new SinkRecord(
+            TOPIC,
+            PARTITION,
+            KEY_SCHEMA,
+            KEY_VALUE,
+            SCHEMA,
+            VALUE_STRUCT,
+            OFFSET,
+            TIMESTAMP,
+            TimestampType.CREATE_TIME);
+    SinkRecord schemalessRecord =
+        new SinkRecord(
+            TOPIC,
+            PARTITION,
+            null,
+            null,
+            null,
+            VALUE_MAP,
+            OFFSET,
+            TIMESTAMP,
+            TimestampType.CREATE_TIME);
+
+    KafkaMetadataTransform instanceA = new KafkaMetadataTransform();
+    KafkaMetadataTransform instanceB = new KafkaMetadataTransform();
+
+    instanceA.configure(ImmutableMap.of("field_name", "_a"));
+    instanceB.configure(ImmutableMap.of("field_name", "_b", "nested", "true"));
+
+    // --- Struct: instance A (flat with prefix _a) ---
+    SinkRecord resultA = instanceA.apply(schemaRecord);
+    Struct valueA = (Struct) resultA.value();
+    assertThat(valueA.get("_a_topic")).isEqualTo(TOPIC);
+    assertThat(valueA.get("_a_partition")).isEqualTo(PARTITION);
+    assertThat(valueA.get("_a_offset")).isEqualTo(OFFSET);
+    assertThat(valueA.get("_a_timestamp")).isEqualTo(TIMESTAMP);
+    assertThat(valueA.schema().field("_b")).isNull();
+
+    // --- Struct: instance B (nested under _b) ---
+    SinkRecord resultB = instanceB.apply(schemaRecord);
+    Struct valueB = (Struct) resultB.value();
+    assertThat(valueB.schema().field("_a_topic")).isNull();
+    assertThat(valueB.get("_b")).isInstanceOf(Struct.class);
+    Struct nestedB = (Struct) valueB.get("_b");
+    assertThat(nestedB.get("topic")).isEqualTo(TOPIC);
+    assertThat(nestedB.get("partition")).isEqualTo(PARTITION);
+    assertThat(nestedB.get("offset")).isEqualTo(OFFSET);
+    assertThat(nestedB.get("timestamp")).isEqualTo(TIMESTAMP);
+
+    // --- Use A again after B to confirm no bleed ---
+    SinkRecord resultA2 = instanceA.apply(schemaRecord);
+    Struct valueA2 = (Struct) resultA2.value();
+    assertThat(valueA2.get("_a_topic")).isEqualTo(TOPIC);
+    assertThat(valueA2.schema().field("_b")).isNull();
+
+    // --- Schemaless Map: instance A (flat with prefix _a) ---
+    SinkRecord mapResultA = instanceA.apply(schemalessRecord);
+    Map<?, ?> mapA = (Map<?, ?>) mapResultA.value();
+    assertThat(mapA.get("_a_topic")).isEqualTo(TOPIC);
+    assertThat(mapA.get("_a_partition")).isEqualTo(PARTITION);
+    assertThat(mapA.get("_a_offset")).isEqualTo(OFFSET);
+    assertThat(mapA.get("_a_timestamp")).isEqualTo(TIMESTAMP);
+    assertThat(mapA.containsKey("_b")).isFalse();
+
+    // --- Schemaless Map: instance B (nested under _b) ---
+    SinkRecord mapResultB = instanceB.apply(schemalessRecord);
+    Map<?, ?> mapB = (Map<?, ?>) mapResultB.value();
+    assertThat(mapB.containsKey("_a_topic")).isFalse();
+    assertThat(mapB.get("_b")).isInstanceOf(Map.class);
+    Map<?, ?> nestedMapB = (Map<?, ?>) mapB.get("_b");
+    assertThat(nestedMapB.get("topic")).isEqualTo(TOPIC);
+    assertThat(nestedMapB.get("partition")).isEqualTo(PARTITION);
+    assertThat(nestedMapB.get("offset")).isEqualTo(OFFSET);
+    assertThat(nestedMapB.get("timestamp")).isEqualTo(TIMESTAMP);
+
+    // --- Interleaved calls: A → B → A → B ---
+    assertThat(((Struct) instanceA.apply(schemaRecord).value()).get("_a_topic"))
+        .isEqualTo(TOPIC);
+    assertThat(((Struct) instanceB.apply(schemaRecord).value()).get("_b"))
+        .isInstanceOf(Struct.class);
+    assertThat(((Map<?, ?>) instanceA.apply(schemalessRecord).value()).get("_a_topic"))
+        .isEqualTo(TOPIC);
+    assertThat(((Map<?, ?>) instanceB.apply(schemalessRecord).value()).get("_b"))
+        .isInstanceOf(Map.class);
+
+    instanceA.close();
+    instanceB.close();
+  }
+
+  @Test
   @DisplayName("should append kafka metadata to maps as nested")
   public void testAppendToMapsNested() {
     SinkRecord record =
