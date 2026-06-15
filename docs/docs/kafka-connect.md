@@ -395,11 +395,13 @@ _(Experimental)_
 
 The `DmsTransform` SMT transforms an AWS DMS formatted message for use by the sink's CDC feature.
 It will promote the `data` element fields to top level and add the following metadata fields:
-`_cdc.op`, `_cdc.ts`, and `_cdc.source`.
+`_cdc.op`, `_cdc.ts`, `_cdc.source`, and optionally `_cdc.target` (when `cdc.target.pattern` is configured).
 
 ##### Configuration
 
-The SMT currently has no configuration.
+| Property            | Description                                                                       |
+|---------------------|-----------------------------------------------------------------------------------|
+| cdc.target.pattern  | Pattern to use for setting the CDC target field value, default is not set         |
 
 ### DebeziumTransform
 _(Experimental)_

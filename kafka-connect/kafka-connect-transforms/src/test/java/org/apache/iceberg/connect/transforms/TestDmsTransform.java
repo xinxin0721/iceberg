@@ -19,10 +19,14 @@
 package org.apache.iceberg.connect.transforms;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.util.Map;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
+import org.apache.kafka.connect.data.Schema;
+import org.apache.kafka.connect.data.SchemaBuilder;
+import org.apache.kafka.connect.data.Struct;
 import org.apache.kafka.connect.sink.SinkRecord;
 import org.junit.jupiter.api.Test;
 
@@ -53,6 +57,59 @@ public class TestDmsTransform {
       SinkRecord record = new SinkRecord("topic", 0, null, null, null, null, 0);
       SinkRecord result = smt.apply(record);
       assertThat(result.value()).isNull();
+    }
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  public void testDmsTransformSchemalessWithoutPattern() {
+    try (DmsTransform<SinkRecord> smt = new DmsTransform<>()) {
+      smt.configure(ImmutableMap.of());
+
+      Map<String, Object> event = createDmsEvent("update");
+      SinkRecord record = new SinkRecord("topic", 0, null, null, null, event, 0);
+
+      SinkRecord result = smt.apply(record);
+      assertThat(result.value()).isInstanceOf(Map.class);
+      Map<String, Object> value = (Map<String, Object>) result.value();
+
+      Map<String, Object> cdcMetadata = (Map<String, Object>) value.get("_cdc");
+      assertThat(cdcMetadata.get("op")).isEqualTo("U");
+      assertThat(cdcMetadata.get("source")).isEqualTo("db.tbl");
+      assertThat(cdcMetadata).doesNotContainKey("target");
+    }
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  public void testDmsTransformSchemalessWithPattern() {
+    try (DmsTransform<SinkRecord> smt = new DmsTransform<>()) {
+      smt.configure(ImmutableMap.of("cdc.target.pattern", "{db}_raw.{table}"));
+
+      Map<String, Object> event = createDmsEvent("update");
+      SinkRecord record = new SinkRecord("topic", 0, null, null, null, event, 0);
+
+      SinkRecord result = smt.apply(record);
+      assertThat(result.value()).isInstanceOf(Map.class);
+      Map<String, Object> value = (Map<String, Object>) result.value();
+
+      Map<String, Object> cdcMetadata = (Map<String, Object>) value.get("_cdc");
+      assertThat(cdcMetadata.get("op")).isEqualTo("U");
+      assertThat(cdcMetadata.get("source")).isEqualTo("db.tbl");
+      assertThat(cdcMetadata.get("target")).isEqualTo("db_raw.tbl");
+    }
+  }
+
+  @Test
+  public void testDmsTransformSchemaUnsupported() {
+    try (DmsTransform<SinkRecord> smt = new DmsTransform<>()) {
+      Schema valueSchema = SchemaBuilder.struct().field("id", Schema.INT64_SCHEMA).build();
+      SinkRecord record =
+          new SinkRecord("topic", 0, null, null, valueSchema, new Struct(valueSchema), 0);
+
+      assertThatThrownBy(() -> smt.apply(record))
+          .isInstanceOf(UnsupportedOperationException.class)
+          .hasMessageContaining("Schema not support for DMS records");
     }
   }
 
