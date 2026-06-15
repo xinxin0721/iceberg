@@ -22,6 +22,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Map;
+import org.apache.kafka.common.config.ConfigException;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.kafka.common.record.TimestampType;
@@ -150,6 +151,86 @@ public class TestJsonToMapTransform extends FileLoads {
   @DisplayName("should contain a struct on the value if configured to convert after root node")
   public void structOnRootNode() {
     try (JsonToMapTransform<SinkRecord> smt = new JsonToMapTransform<>()) {
+      SinkRecord record =
+          new SinkRecord(
+              topic,
+              partition,
+              keySchema,
+              keyValue,
+              null,
+              loadJson(),
+              offset,
+              timestamp,
+              TimestampType.CREATE_TIME);
+      SinkRecord result = smt.apply(record);
+      assertThat(result.value()).isInstanceOf(Struct.class);
+      Struct resultStruct = (Struct) result.value();
+      assertThat(resultStruct.schema().fields()).hasSize(19);
+      assertThat(resultStruct.get("string")).isEqualTo("string");
+    }
+  }
+
+  @Test
+  @DisplayName("should use custom field name when json.root.field.name is configured")
+  public void customFieldNameOnRootNode() {
+    try (JsonToMapTransform<SinkRecord> smt = new JsonToMapTransform<>()) {
+      smt.configure(
+          ImmutableMap.of(
+              JsonToMapTransform.JSON_LEVEL,
+              "true",
+              JsonToMapTransform.JSON_ROOT_FIELD_NAME,
+              "event_payload"));
+      SinkRecord record =
+          new SinkRecord(
+              topic,
+              partition,
+              keySchema,
+              keyValue,
+              null,
+              "{\"key\":1,\"a\":\"a\"}",
+              offset,
+              timestamp,
+              TimestampType.CREATE_TIME);
+      SinkRecord result = smt.apply(record);
+      Schema expectedSchema =
+          SchemaBuilder.struct()
+              .field(
+                  "event_payload",
+                  SchemaBuilder.map(Schema.STRING_SCHEMA, Schema.STRING_SCHEMA).optional().build())
+              .build();
+      assertThat(result.value()).isInstanceOf(Struct.class);
+      Struct resultStruct = (Struct) result.value();
+
+      Map<String, String> expectedValue = Maps.newHashMap();
+      expectedValue.put("key", "1");
+      expectedValue.put("a", "a");
+      assertThat(resultStruct.get("event_payload")).isEqualTo(expectedValue);
+      assertThat(result.valueSchema()).isEqualTo(expectedSchema);
+    }
+  }
+
+  @Test
+  @DisplayName("should reject empty string for json.root.field.name")
+  public void emptyFieldNameRejected() {
+    try (JsonToMapTransform<SinkRecord> smt = new JsonToMapTransform<>()) {
+      assertThatThrownBy(
+              () ->
+                  smt.configure(
+                      ImmutableMap.of(
+                          JsonToMapTransform.JSON_LEVEL,
+                          "true",
+                          JsonToMapTransform.JSON_ROOT_FIELD_NAME,
+                          "")))
+          .isInstanceOf(ConfigException.class);
+    }
+  }
+
+  @Test
+  @DisplayName("json.root.field.name should have no effect when json.root is false")
+  public void fieldNameIgnoredWhenRootIsFalse() {
+    try (JsonToMapTransform<SinkRecord> smt = new JsonToMapTransform<>()) {
+      smt.configure(
+          ImmutableMap.of(JsonToMapTransform.JSON_ROOT_FIELD_NAME, "custom_field"));
       SinkRecord record =
           new SinkRecord(
               topic,
