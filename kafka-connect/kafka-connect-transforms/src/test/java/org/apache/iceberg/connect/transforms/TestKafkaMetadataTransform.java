@@ -226,6 +226,97 @@ public class TestKafkaMetadataTransform {
   }
 
   @Test
+  @DisplayName("multiple instances should not share configuration state")
+  public void testMultipleInstancesDoNotShareState() {
+    SinkRecord structRecord =
+        new SinkRecord(
+            TOPIC,
+            PARTITION,
+            KEY_SCHEMA,
+            KEY_VALUE,
+            SCHEMA,
+            VALUE_STRUCT,
+            OFFSET,
+            TIMESTAMP,
+            TimestampType.CREATE_TIME);
+    SinkRecord mapRecord =
+        new SinkRecord(
+            TOPIC,
+            PARTITION,
+            null,
+            null,
+            null,
+            VALUE_MAP,
+            OFFSET,
+            TIMESTAMP,
+            TimestampType.CREATE_TIME);
+
+    try (KafkaMetadataTransform smtA = new KafkaMetadataTransform();
+        KafkaMetadataTransform smtB = new KafkaMetadataTransform()) {
+      // instance A: flat with field_name=_a
+      smtA.configure(ImmutableMap.of("field_name", "_a"));
+      // instance B: nested with field_name=_b
+      smtB.configure(ImmutableMap.of("field_name", "_b", "nested", "true"));
+
+      // --- schema (Struct) path ---
+
+      // use A first, should produce flat fields prefixed with _a
+      SinkRecord resultA = smtA.apply(structRecord);
+      Struct valueA = (Struct) resultA.value();
+      assertThat(valueA.get("_a_topic")).isEqualTo(TOPIC);
+      assertThat(valueA.get("_a_partition")).isEqualTo(PARTITION);
+      assertThat(valueA.get("_a_offset")).isEqualTo(OFFSET);
+      assertThat(valueA.get("_a_timestamp")).isEqualTo(TIMESTAMP);
+
+      // use B, should produce nested struct under _b
+      SinkRecord resultB = smtB.apply(structRecord);
+      Struct valueB = (Struct) resultB.value();
+      assertThat(valueB.get("_b")).isInstanceOf(Struct.class);
+      Struct nestedB = (Struct) valueB.get("_b");
+      assertThat(nestedB.get("topic")).isEqualTo(TOPIC);
+      assertThat(nestedB.get("partition")).isEqualTo(PARTITION);
+      assertThat(nestedB.get("offset")).isEqualTo(OFFSET);
+      assertThat(nestedB.get("timestamp")).isEqualTo(TIMESTAMP);
+
+      // use A again — must still produce flat _a fields, not B's nested _b
+      SinkRecord resultA2 = smtA.apply(structRecord);
+      Struct valueA2 = (Struct) resultA2.value();
+      assertThat(valueA2.get("_a_topic")).isEqualTo(TOPIC);
+      assertThat(valueA2.get("_a_partition")).isEqualTo(PARTITION);
+      assertThat(valueA2.get("_a_offset")).isEqualTo(OFFSET);
+      assertThat(valueA2.get("_a_timestamp")).isEqualTo(TIMESTAMP);
+
+      // --- schemaless (Map) path ---
+
+      // use A
+      SinkRecord mapResultA = smtA.apply(mapRecord);
+      Map<?, ?> mapValueA = (Map<?, ?>) mapResultA.value();
+      assertThat(mapValueA.get("_a_topic")).isEqualTo(TOPIC);
+      assertThat(mapValueA.get("_a_partition")).isEqualTo(PARTITION);
+      assertThat(mapValueA.get("_a_offset")).isEqualTo(OFFSET);
+      assertThat(mapValueA.get("_a_timestamp")).isEqualTo(TIMESTAMP);
+
+      // use B
+      SinkRecord mapResultB = smtB.apply(mapRecord);
+      Map<?, ?> mapValueB = (Map<?, ?>) mapResultB.value();
+      assertThat(mapValueB.get("_b")).isInstanceOf(Map.class);
+      Map<?, ?> nestedMapB = (Map<?, ?>) mapValueB.get("_b");
+      assertThat(nestedMapB.get("topic")).isEqualTo(TOPIC);
+      assertThat(nestedMapB.get("partition")).isEqualTo(PARTITION);
+      assertThat(nestedMapB.get("offset")).isEqualTo(OFFSET);
+      assertThat(nestedMapB.get("timestamp")).isEqualTo(TIMESTAMP);
+
+      // use A again — must still produce flat _a fields
+      SinkRecord mapResultA2 = smtA.apply(mapRecord);
+      Map<?, ?> mapValueA2 = (Map<?, ?>) mapResultA2.value();
+      assertThat(mapValueA2.get("_a_topic")).isEqualTo(TOPIC);
+      assertThat(mapValueA2.get("_a_partition")).isEqualTo(PARTITION);
+      assertThat(mapValueA2.get("_a_offset")).isEqualTo(OFFSET);
+      assertThat(mapValueA2.get("_a_timestamp")).isEqualTo(TIMESTAMP);
+    }
+  }
+
+  @Test
   @DisplayName("should append kafka metadata to maps as nested")
   public void testAppendToMapsNested() {
     SinkRecord record =
