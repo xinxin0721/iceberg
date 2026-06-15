@@ -26,6 +26,7 @@ import java.util.Locale;
 import java.util.Map;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.kafka.common.config.ConfigDef;
+import org.apache.kafka.common.config.ConfigException;
 import org.apache.kafka.connect.connector.ConnectRecord;
 import org.apache.kafka.connect.data.Schema;
 import org.apache.kafka.connect.data.SchemaBuilder;
@@ -37,10 +38,14 @@ import org.apache.kafka.connect.transforms.util.SimpleConfig;
 public class JsonToMapTransform<R extends ConnectRecord<R>> implements Transformation<R> {
 
   public static final String JSON_LEVEL = "json.root";
+  public static final String JSON_ROOT_FIELD_NAME = "json.root.field.name";
+  public static final String DEFAULT_ROOT_FIELD_NAME = "payload";
 
   private static final ObjectReader MAPPER = new ObjectMapper().reader();
 
   private boolean startAtRoot = false;
+  private String rootFieldName = DEFAULT_ROOT_FIELD_NAME;
+  private Schema jsonMapSchema;
 
   public static final ConfigDef CONFIG_DEF =
       new ConfigDef()
@@ -49,15 +54,13 @@ public class JsonToMapTransform<R extends ConnectRecord<R>> implements Transform
               ConfigDef.Type.BOOLEAN,
               false,
               ConfigDef.Importance.MEDIUM,
-              "Boolean value to start at root. False is one level in from the root");
-
-  private static final String ALL_JSON_SCHEMA_FIELD = "payload";
-  private static final Schema JSON_MAP_SCHEMA =
-      SchemaBuilder.struct()
-          .field(
-              ALL_JSON_SCHEMA_FIELD,
-              SchemaBuilder.map(Schema.STRING_SCHEMA, Schema.STRING_SCHEMA).optional().build())
-          .build();
+              "Boolean value to start at root. False is one level in from the root")
+          .define(
+              JSON_ROOT_FIELD_NAME,
+              ConfigDef.Type.STRING,
+              DEFAULT_ROOT_FIELD_NAME,
+              ConfigDef.Importance.MEDIUM,
+              "Field name for the root map when json.root=true. Defaults to 'payload'");
 
   @Override
   public R apply(R record) {
@@ -100,14 +103,13 @@ public class JsonToMapTransform<R extends ConnectRecord<R>> implements Transform
 
   private R singleField(R record, ObjectNode obj) {
     Struct struct =
-        new Struct(JSON_MAP_SCHEMA)
-            .put(ALL_JSON_SCHEMA_FIELD, JsonToMapUtils.populateMap(obj, Maps.newHashMap()));
+        new Struct(jsonMapSchema).put(rootFieldName, JsonToMapUtils.populateMap(obj, Maps.newHashMap()));
     return record.newRecord(
         record.topic(),
         record.kafkaPartition(),
         record.keySchema(),
         record.key(),
-        JSON_MAP_SCHEMA,
+        jsonMapSchema,
         struct,
         record.timestamp(),
         record.headers());
@@ -153,5 +155,16 @@ public class JsonToMapTransform<R extends ConnectRecord<R>> implements Transform
   public void configure(Map<String, ?> configs) {
     SimpleConfig config = new SimpleConfig(CONFIG_DEF, configs);
     startAtRoot = config.getBoolean(JSON_LEVEL);
+    rootFieldName = config.getString(JSON_ROOT_FIELD_NAME);
+    if (rootFieldName == null || rootFieldName.isEmpty()) {
+      throw new ConfigException(
+          JSON_ROOT_FIELD_NAME, rootFieldName, "Root field name must not be empty");
+    }
+    jsonMapSchema =
+        SchemaBuilder.struct()
+            .field(
+                rootFieldName,
+                SchemaBuilder.map(Schema.STRING_SCHEMA, Schema.STRING_SCHEMA).optional().build())
+            .build();
   }
 }

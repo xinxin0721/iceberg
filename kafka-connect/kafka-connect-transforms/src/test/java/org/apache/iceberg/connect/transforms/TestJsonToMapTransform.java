@@ -24,6 +24,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.Map;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.kafka.common.config.ConfigException;
 import org.apache.kafka.common.record.TimestampType;
 import org.apache.kafka.connect.data.Schema;
 import org.apache.kafka.connect.data.SchemaBuilder;
@@ -143,6 +144,91 @@ public class TestJsonToMapTransform extends FileLoads {
       expectedValue.put("a", "a");
       assertThat(resultStruct.get("payload")).isEqualTo(expectedValue);
       assertThat(result.valueSchema()).isEqualTo(expectedSchema);
+    }
+  }
+
+  @Test
+  @DisplayName("should use custom field name when json.root.field.name is configured")
+  public void singleValueOnRootNodeWithCustomFieldName() {
+    try (JsonToMapTransform<SinkRecord> smt = new JsonToMapTransform<>()) {
+      smt.configure(
+          ImmutableMap.of(
+              JsonToMapTransform.JSON_LEVEL,
+              "true",
+              JsonToMapTransform.JSON_ROOT_FIELD_NAME,
+              "event_payload"));
+      SinkRecord record =
+          new SinkRecord(
+              topic,
+              partition,
+              keySchema,
+              keyValue,
+              null,
+              "{\"key\":1,\"a\":\"a\"}",
+              offset,
+              timestamp,
+              TimestampType.CREATE_TIME);
+      SinkRecord result = smt.apply(record);
+      Schema expectedSchema =
+          SchemaBuilder.struct()
+              .field(
+                  "event_payload",
+                  SchemaBuilder.map(Schema.STRING_SCHEMA, Schema.STRING_SCHEMA).optional().build())
+              .build();
+      assertThat(result.value()).isInstanceOf(Struct.class);
+      Struct resultStruct = (Struct) result.value();
+
+      Map<String, String> expectedValue = Maps.newHashMap();
+      expectedValue.put("key", "1");
+      expectedValue.put("a", "a");
+      assertThat(resultStruct.get("event_payload")).isEqualTo(expectedValue);
+      assertThat(result.valueSchema()).isEqualTo(expectedSchema);
+    }
+  }
+
+  @Test
+  @DisplayName("should throw ConfigException when json.root.field.name is empty")
+  public void shouldThrowOnEmptyRootFieldName() {
+    try (JsonToMapTransform<SinkRecord> smt = new JsonToMapTransform<>()) {
+      assertThatThrownBy(
+              () ->
+                  smt.configure(
+                      ImmutableMap.of(
+                          JsonToMapTransform.JSON_LEVEL,
+                          "true",
+                          JsonToMapTransform.JSON_ROOT_FIELD_NAME,
+                          "")))
+          .isInstanceOf(ConfigException.class)
+          .hasMessageContaining("Root field name must not be empty");
+    }
+  }
+
+  @Test
+  @DisplayName("json.root=false should ignore json.root.field.name and expand struct normally")
+  public void structOnRootNodeIgnoresFieldName() {
+    try (JsonToMapTransform<SinkRecord> smt = new JsonToMapTransform<>()) {
+      smt.configure(
+          ImmutableMap.of(
+              JsonToMapTransform.JSON_LEVEL,
+              "false",
+              JsonToMapTransform.JSON_ROOT_FIELD_NAME,
+              "event_payload"));
+      SinkRecord record =
+          new SinkRecord(
+              topic,
+              partition,
+              keySchema,
+              keyValue,
+              null,
+              loadJson(),
+              offset,
+              timestamp,
+              TimestampType.CREATE_TIME);
+      SinkRecord result = smt.apply(record);
+      assertThat(result.value()).isInstanceOf(Struct.class);
+      Struct resultStruct = (Struct) result.value();
+      assertThat(resultStruct.schema().fields()).hasSize(19);
+      assertThat(resultStruct.get("string")).isEqualTo("string");
     }
   }
 

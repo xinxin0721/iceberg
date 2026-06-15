@@ -438,9 +438,10 @@ Note:
 | Property             | Description  (default value)             |
 |----------------------|------------------------------------------|
 | json.root | (false) Boolean value to start at root   |
+| json.root.field.name | (payload) Field name for the root map when json.root=true. Must not be empty |
 
 The `transforms.IDENTIFIER_HERE.json.root` is meant for the most inconsistent data.  It will construct a Struct with a single field
-called `payload` with a Schema of `Map<String, String>`.
+whose name is configured by `json.root.field.name` (default `payload`) with a Schema of `Map<String, String>`.
 
 If `transforms.IDENTIFIER_HERE.json.root` is false (the default), it will construct a Struct with inferred schemas for primitive and
 array fields.  Nested objects become fields of type `Map<String, String>`.
