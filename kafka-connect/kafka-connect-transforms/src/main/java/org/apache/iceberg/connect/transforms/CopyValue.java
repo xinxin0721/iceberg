@@ -126,6 +126,7 @@ public class CopyValue<R extends ConnectRecord<R>> implements Transformation<R> 
         record.key(),
         updatedSchema,
         updatedValue,
-        record.timestamp());
+        record.timestamp(),
+        record.headers());
   }
 }
