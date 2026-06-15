@@ -23,9 +23,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.util.Map;
 import org.apache.iceberg.relocated.com.google.common.collect.ImmutableMap;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
+import org.apache.kafka.common.header.Headers;
 import org.apache.kafka.connect.data.Schema;
 import org.apache.kafka.connect.data.SchemaBuilder;
 import org.apache.kafka.connect.data.Struct;
+import org.apache.kafka.connect.header.ConnectHeaders;
 import org.apache.kafka.connect.sink.SinkRecord;
 import org.junit.jupiter.api.Test;
 
@@ -84,6 +86,98 @@ public class TestCopyValue {
 
       Struct newValue = (Struct) result.value();
       assertThat(newValue.get("data_copy")).isEqualTo("foobar");
+    }
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  public void testCopyValueSchemalessPreservesHeadersAndMetadata() {
+    Map<String, String> props = Maps.newHashMap();
+    props.put("source.field", "data");
+    props.put("target.field", "data_copy");
+
+    Map<String, Object> value = Maps.newHashMap();
+    value.put("id", 123L);
+    value.put("data", "foobar");
+
+    Schema keySchema = Schema.STRING_SCHEMA;
+    String key = "my-key";
+    long timestamp = 1234567890L;
+
+    ConnectHeaders headers = new ConnectHeaders();
+    headers.addString("h1", "v1");
+    headers.addInt("h2", 42);
+
+    try (CopyValue<SinkRecord> smt = new CopyValue<>()) {
+      smt.configure(props);
+      SinkRecord record =
+          new SinkRecord(
+              "topic", 0, keySchema, key, null, value, 10, timestamp, null, headers);
+      SinkRecord result = smt.apply(record);
+
+      // value is copied correctly
+      Map<String, Object> newValue = (Map<String, Object>) result.value();
+      assertThat(newValue).hasSize(3);
+      assertThat(newValue.get("data_copy")).isEqualTo("foobar");
+
+      // key, timestamp, timestampType and headers are preserved
+      assertThat(result.keySchema()).isEqualTo(keySchema);
+      assertThat(result.key()).isEqualTo(key);
+      assertThat(result.timestamp()).isEqualTo(timestamp);
+      assertThat(result.kafkaOffset()).isEqualTo(10L);
+
+      Headers resultHeaders = result.headers();
+      assertThat(resultHeaders).hasSize(2);
+      assertThat(resultHeaders.lastWithName("h1").value()).isEqualTo("v1");
+      assertThat(resultHeaders.lastWithName("h2").value()).isEqualTo(42);
+    }
+  }
+
+  @Test
+  public void testCopyValueWithSchemaPreservesHeadersAndMetadata() {
+    Map<String, String> props =
+        ImmutableMap.of(
+            "source.field", "data",
+            "target.field", "data_copy");
+
+    Schema schema =
+        SchemaBuilder.struct().field("id", Schema.INT64_SCHEMA).field("data", Schema.STRING_SCHEMA);
+
+    Struct value = new Struct(schema).put("id", 123L).put("data", "foobar");
+
+    Schema keySchema = Schema.STRING_SCHEMA;
+    String key = "my-key";
+    long timestamp = 1234567890L;
+
+    ConnectHeaders headers = new ConnectHeaders();
+    headers.addString("h1", "v1");
+    headers.addInt("h2", 42);
+
+    try (CopyValue<SinkRecord> smt = new CopyValue<>()) {
+      smt.configure(props);
+      SinkRecord record =
+          new SinkRecord(
+              "topic", 0, keySchema, key, schema, value, 10, timestamp, null, headers);
+      SinkRecord result = smt.apply(record);
+
+      // schema and value are correct
+      Schema newSchema = result.valueSchema();
+      assertThat(newSchema.fields()).hasSize(3);
+      assertThat(newSchema.field("data_copy").schema()).isEqualTo(Schema.STRING_SCHEMA);
+
+      Struct newValue = (Struct) result.value();
+      assertThat(newValue.get("data_copy")).isEqualTo("foobar");
+
+      // key, timestamp, timestampType and headers are preserved
+      assertThat(result.keySchema()).isEqualTo(keySchema);
+      assertThat(result.key()).isEqualTo(key);
+      assertThat(result.timestamp()).isEqualTo(timestamp);
+      assertThat(result.kafkaOffset()).isEqualTo(10L);
+
+      Headers resultHeaders = result.headers();
+      assertThat(resultHeaders).hasSize(2);
+      assertThat(resultHeaders.lastWithName("h1").value()).isEqualTo("v1");
+      assertThat(resultHeaders.lastWithName("h2").value()).isEqualTo(42);
     }
   }
 }
