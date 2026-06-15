@@ -21,16 +21,32 @@ package org.apache.iceberg.connect.transforms;
 import java.util.Map;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.kafka.common.config.ConfigDef;
+import org.apache.kafka.common.config.ConfigDef.Importance;
 import org.apache.kafka.connect.connector.ConnectRecord;
 import org.apache.kafka.connect.transforms.Transformation;
 import org.apache.kafka.connect.transforms.util.Requirements;
+import org.apache.kafka.connect.transforms.util.SimpleConfig;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 public class DmsTransform<R extends ConnectRecord<R>> implements Transformation<R> {
 
   private static final Logger LOG = LoggerFactory.getLogger(DmsTransform.class.getName());
-  private static final ConfigDef EMPTY_CONFIG = new ConfigDef();
+
+  private static final String CDC_TARGET_PATTERN = "cdc.target.pattern";
+  private static final String DB_PLACEHOLDER = "{db}";
+  private static final String TABLE_PLACEHOLDER = "{table}";
+
+  public static final ConfigDef CONFIG_DEF =
+      new ConfigDef()
+          .define(
+              CDC_TARGET_PATTERN,
+              ConfigDef.Type.STRING,
+              null,
+              Importance.MEDIUM,
+              "Pattern to use for setting the CDC target field value.");
+
+  private String cdcTargetPattern;
 
   @Override
   public R apply(R record) {
@@ -74,9 +90,12 @@ public class DmsTransform<R extends ConnectRecord<R>> implements Transformation<
     Map<String, Object> cdcMetadata = Maps.newHashMap();
     cdcMetadata.put(CdcConstants.COL_OP, op);
     cdcMetadata.put(CdcConstants.COL_TS, metadata.get("timestamp"));
-    cdcMetadata.put(
-        CdcConstants.COL_SOURCE,
-        String.format("%s.%s", metadata.get("schema-name"), metadata.get("table-name")));
+    String db = metadata.get("schema-name").toString();
+    String table = metadata.get("table-name").toString();
+    cdcMetadata.put(CdcConstants.COL_SOURCE, db + "." + table);
+    if (cdcTargetPattern != null && !cdcTargetPattern.isEmpty()) {
+      cdcMetadata.put(CdcConstants.COL_TARGET, target(db, table));
+    }
 
     // create the new value
     Map<String, Object> newValue = Maps.newHashMap((Map<String, Object>) dataObj);
@@ -94,12 +113,19 @@ public class DmsTransform<R extends ConnectRecord<R>> implements Transformation<
 
   @Override
   public ConfigDef config() {
-    return EMPTY_CONFIG;
+    return CONFIG_DEF;
   }
 
   @Override
   public void close() {}
 
   @Override
-  public void configure(Map<String, ?> configs) {}
+  public void configure(Map<String, ?> configs) {
+    SimpleConfig config = new SimpleConfig(CONFIG_DEF, configs);
+    cdcTargetPattern = config.getString(CDC_TARGET_PATTERN);
+  }
+
+  private String target(String db, String table) {
+    return cdcTargetPattern.replace(DB_PLACEHOLDER, db).replace(TABLE_PLACEHOLDER, table);
+  }
 }
