@@ -18,12 +18,17 @@
  */
 package org.apache.iceberg.connect.transforms;
 
+import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.apache.iceberg.relocated.com.google.common.base.Preconditions;
 import org.apache.iceberg.relocated.com.google.common.collect.Maps;
 import org.apache.kafka.common.cache.Cache;
 import org.apache.kafka.common.cache.LRUCache;
 import org.apache.kafka.common.cache.SynchronizedCache;
 import org.apache.kafka.common.config.ConfigDef;
+import org.apache.kafka.common.config.ConfigException;
 import org.apache.kafka.connect.connector.ConnectRecord;
 import org.apache.kafka.connect.data.Field;
 import org.apache.kafka.connect.data.Schema;
@@ -38,23 +43,93 @@ public class CopyValue<R extends ConnectRecord<R>> implements Transformation<R> 
 
   private static final String SOURCE_FIELD = "source.field";
   private static final String TARGET_FIELD = "target.field";
+  private static final String SOURCE_FIELDS = "source.fields";
+  private static final String TARGET_FIELDS = "target.fields";
 
   public static final ConfigDef CONFIG_DEF =
       new ConfigDef()
           .define(
-              SOURCE_FIELD, ConfigDef.Type.STRING, ConfigDef.Importance.HIGH, "Source field name.")
+              SOURCE_FIELD,
+              ConfigDef.Type.STRING,
+              null,
+              ConfigDef.Importance.HIGH,
+              "Source field name. Use 'source.fields' for multiple fields.")
           .define(
-              TARGET_FIELD, ConfigDef.Type.STRING, ConfigDef.Importance.HIGH, "Target field name.");
+              TARGET_FIELD,
+              ConfigDef.Type.STRING,
+              null,
+              ConfigDef.Importance.HIGH,
+              "Target field name. Use 'target.fields' for multiple fields.")
+          .define(
+              SOURCE_FIELDS,
+              ConfigDef.Type.STRING,
+              null,
+              ConfigDef.Importance.HIGH,
+              "Comma-separated list of source field names for multi-field copy. "
+                  + "Cannot be used together with 'source.field'.")
+          .define(
+              TARGET_FIELDS,
+              ConfigDef.Type.STRING,
+              null,
+              ConfigDef.Importance.HIGH,
+              "Comma-separated list of target field names for multi-field copy. "
+                  + "Cannot be used together with 'target.field'.");
 
-  private String sourceField;
-  private String targetField;
+  private List<String> sourceFields;
+  private List<String> targetFields;
   private Cache<Schema, Schema> schemaUpdateCache;
 
   @Override
   public void configure(Map<String, ?> props) {
     SimpleConfig config = new SimpleConfig(CONFIG_DEF, props);
-    sourceField = config.getString(SOURCE_FIELD);
-    targetField = config.getString(TARGET_FIELD);
+    String sourceField = config.getString(SOURCE_FIELD);
+    String targetField = config.getString(TARGET_FIELD);
+    String sourceFieldsStr = config.getString(SOURCE_FIELDS);
+    String targetFieldsStr = config.getString(TARGET_FIELDS);
+
+    boolean hasOldConfig = sourceField != null || targetField != null;
+    boolean hasNewConfig = sourceFieldsStr != null || targetFieldsStr != null;
+
+    if (hasOldConfig && hasNewConfig) {
+      throw new ConfigException(
+          "Cannot use 'source.field'/'target.field' together with 'source.fields'/'target.fields'.");
+    }
+
+    if (!hasOldConfig && !hasNewConfig) {
+      throw new ConfigException(
+          "Either 'source.field'/'target.field' or 'source.fields'/'target.fields' must be provided.");
+    }
+
+    if (hasOldConfig) {
+      if (sourceField == null || targetField == null) {
+        throw new ConfigException(
+            "Both 'source.field' and 'target.field' must be provided when using single-field mode.");
+      }
+      sourceFields = List.of(sourceField);
+      targetFields = List.of(targetField);
+    } else {
+      if (sourceFieldsStr == null || targetFieldsStr == null) {
+        throw new ConfigException(
+            "Both 'source.fields' and 'target.fields' must be provided when using multi-field mode.");
+      }
+      sourceFields =
+          Stream.of(sourceFieldsStr.split(","))
+              .map(String::trim)
+              .filter(s -> !s.isEmpty())
+              .collect(Collectors.toList());
+      targetFields =
+          Stream.of(targetFieldsStr.split(","))
+              .map(String::trim)
+              .filter(s -> !s.isEmpty())
+              .collect(Collectors.toList());
+
+      Preconditions.checkArgument(
+          sourceFields.size() == targetFields.size(),
+          "Number of source fields (%s) must match number of target fields (%s).",
+          sourceFields.size(),
+          targetFields.size());
+    }
+
     schemaUpdateCache = new SynchronizedCache<>(new LRUCache<>(16));
   }
 
@@ -73,7 +148,9 @@ public class CopyValue<R extends ConnectRecord<R>> implements Transformation<R> 
     Map<String, Object> value = Requirements.requireMap(record.value(), "copy value");
 
     Map<String, Object> updatedValue = Maps.newHashMap(value);
-    updatedValue.put(targetField, value.get(sourceField));
+    for (int i = 0; i < sourceFields.size(); i++) {
+      updatedValue.put(targetFields.get(i), value.get(sourceFields.get(i)));
+    }
 
     return newRecord(record, null, updatedValue);
   }
@@ -92,7 +169,9 @@ public class CopyValue<R extends ConnectRecord<R>> implements Transformation<R> 
     for (Field field : value.schema().fields()) {
       updatedValue.put(field.name(), value.get(field));
     }
-    updatedValue.put(targetField, value.get(sourceField));
+    for (int i = 0; i < sourceFields.size(); i++) {
+      updatedValue.put(targetFields.get(i), value.get(sourceFields.get(i)));
+    }
 
     return newRecord(record, updatedSchema, updatedValue);
   }
@@ -103,7 +182,9 @@ public class CopyValue<R extends ConnectRecord<R>> implements Transformation<R> 
     for (Field field : schema.fields()) {
       builder.field(field.name(), field.schema());
     }
-    builder.field(targetField, schema.field(sourceField).schema());
+    for (int i = 0; i < sourceFields.size(); i++) {
+      builder.field(targetFields.get(i), schema.field(sourceFields.get(i)).schema());
+    }
 
     return builder.build();
   }
