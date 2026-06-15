@@ -79,15 +79,27 @@ import org.apache.iceberg.relocated.com.google.common.collect.ImmutableSet;
  * {@link #getRetryInterval(HttpResponse, int, HttpContext)} to achieve exponential backoff.
  */
 class ExponentialHttpRequestRetryStrategy implements HttpRequestRetryStrategy {
+  static final long DEFAULT_MAX_BACKOFF_WAIT_MS = 64_000L;
+
   private final int maxRetries;
+  private final long maxBackoffWaitMs;
   private final Set<Class<? extends IOException>> nonRetriableExceptions;
   private final Set<Integer> retriableCodes;
   private final Set<Integer> idempotentRetriableCodes;
 
   ExponentialHttpRequestRetryStrategy(int maximumRetries) {
+    this(maximumRetries, DEFAULT_MAX_BACKOFF_WAIT_MS);
+  }
+
+  ExponentialHttpRequestRetryStrategy(int maximumRetries, long maxBackoffWaitMs) {
     Preconditions.checkArgument(
         maximumRetries > 0, "Cannot set retries to %s, the value must be positive", maximumRetries);
+    Preconditions.checkArgument(
+        maxBackoffWaitMs > 0,
+        "Cannot set max backoff wait to %s ms, the value must be positive",
+        maxBackoffWaitMs);
     this.maxRetries = maximumRetries;
+    this.maxBackoffWaitMs = maxBackoffWaitMs;
     this.retriableCodes = ImmutableSet.of(HttpStatus.SC_TOO_MANY_REQUESTS);
     this.idempotentRetriableCodes =
         ImmutableSet.of(
@@ -178,7 +190,8 @@ class ExponentialHttpRequestRetryStrategy implements HttpRequestRetryStrategy {
       }
     }
 
-    int delayMillis = 1000 * (int) Math.min(Math.pow(2.0, (long) execCount - 1.0), 64.0);
+    int delayMillis =
+        (int) Math.min(1000.0 * Math.pow(2.0, (long) execCount - 1.0), (double) maxBackoffWaitMs);
     int jitter = ThreadLocalRandom.current().nextInt(Math.max(1, (int) (delayMillis * 0.1)));
 
     return TimeValue.ofMilliseconds(delayMillis + jitter);

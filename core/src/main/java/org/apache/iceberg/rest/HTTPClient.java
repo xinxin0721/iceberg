@@ -81,6 +81,9 @@ public class HTTPClient extends BaseHTTPClient {
   static final String CLIENT_GIT_COMMIT_SHORT_HEADER = "X-Client-Git-Commit-Short";
 
   private static final String REST_MAX_RETRIES = "rest.client.max-retries";
+
+  @VisibleForTesting
+  static final String REST_MAX_BACKOFF_WAIT_MS = "rest.client.max-backoff-wait-ms";
   static final String REST_MAX_CONNECTIONS = "rest.client.max-connections";
   static final int REST_MAX_CONNECTIONS_DEFAULT = 100;
   static final String REST_MAX_CONNECTIONS_PER_ROUTE = "rest.client.connections-per-route";
@@ -125,7 +128,13 @@ public class HTTPClient extends BaseHTTPClient {
     clientBuilder.setConnectionManager(connectionManager);
 
     int maxRetries = PropertyUtil.propertyAsInt(properties, REST_MAX_RETRIES, 5);
-    clientBuilder.setRetryStrategy(new ExponentialHttpRequestRetryStrategy(maxRetries));
+    long maxBackoffWaitMs =
+        PropertyUtil.propertyAsLong(
+            properties,
+            REST_MAX_BACKOFF_WAIT_MS,
+            ExponentialHttpRequestRetryStrategy.DEFAULT_MAX_BACKOFF_WAIT_MS);
+    clientBuilder.setRetryStrategy(
+        new ExponentialHttpRequestRetryStrategy(maxRetries, maxBackoffWaitMs));
 
     String userAgent = PropertyUtil.propertyAsString(properties, REST_USER_AGENT, null);
     if (userAgent != null) {

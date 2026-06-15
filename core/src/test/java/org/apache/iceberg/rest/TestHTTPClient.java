@@ -588,6 +588,41 @@ public class TestHTTPClient {
     doExecuteRequest(method, path, loadTableRequestBody, errorHandler, headers -> {});
   }
 
+  @Test
+  public void testInvalidMaxBackoffWaitMs() {
+    assertThatThrownBy(
+            () ->
+                HTTPClient.builder(
+                        ImmutableMap.of(HTTPClient.REST_MAX_BACKOFF_WAIT_MS, "0"))
+                    .uri(URI)
+                    .withAuthSession(AuthSession.EMPTY)
+                    .build())
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessageContaining("max backoff wait");
+  }
+
+  @Test
+  public void testRetryWithCustomMaxBackoffWaitMs() throws IOException {
+    try (RESTClient clientWithCustomBackoff =
+        HTTPClient.builder(ImmutableMap.of(HTTPClient.REST_MAX_BACKOFF_WAIT_MS, "100"))
+            .uri(URI)
+            .withAuthSession(AuthSession.EMPTY)
+            .build()) {
+
+      String path = "v1/custom-backoff-test";
+      HttpRequest mockRequest =
+          request("/" + path).withMethod(HttpMethod.HEAD.name().toUpperCase(Locale.ROOT));
+
+      // First request returns 503, second returns 200
+      mockServer.when(mockRequest, Times.exactly(1)).respond(response().withStatusCode(503));
+      mockServer.when(mockRequest, Times.exactly(1)).respond(response().withStatusCode(200));
+
+      // The request should succeed after retry with the custom short max backoff
+      clientWithCustomBackoff.head(path, ImmutableMap.of(), (onError) -> {});
+      mockServer.verify(mockRequest, VerificationTimes.exactly(2));
+    }
+  }
+
   public static void testHttpMethodOnSuccess(HttpMethod method) throws JsonProcessingException {
     Item body = new Item(0L, "hank");
     int statusCode = 200;

@@ -57,13 +57,24 @@ public class TestExponentialHttpRequestRetryStrategy {
         .hasMessage("Cannot set retries to %s, the value must be positive", retries);
   }
 
+  @ParameterizedTest
+  @ValueSource(longs = {-1L, 0L})
+  public void invalidMaxBackoffWaitMs(long maxBackoffWaitMs) {
+    assertThatThrownBy(() -> new ExponentialHttpRequestRetryStrategy(5, maxBackoffWaitMs))
+        .isInstanceOf(IllegalArgumentException.class)
+        .hasMessage(
+            "Cannot set max backoff wait to %s ms, the value must be positive", maxBackoffWaitMs);
+  }
+
   @Test
   public void exponentialRetry() {
     HttpRequestRetryStrategy strategy = new ExponentialHttpRequestRetryStrategy(10);
     BasicHttpResponse response = new BasicHttpResponse(503, "Oopsie");
 
     // note that the upper limit includes ~10% variability
-    assertThat(strategy.getRetryInterval(response, 0, null).toMilliseconds()).isEqualTo(0);
+    // execCount=0 is never used by Apache HttpClient (starts at 1) but covered for completeness
+    assertThat(strategy.getRetryInterval(response, 0, null).toMilliseconds())
+        .isBetween(500L, 550L);
     assertThat(strategy.getRetryInterval(response, 1, null).toMilliseconds())
         .isBetween(1000L, 2000L);
     assertThat(strategy.getRetryInterval(response, 2, null).toMilliseconds())
@@ -80,6 +91,40 @@ public class TestExponentialHttpRequestRetryStrategy {
         .isBetween(64000L, 72000L);
     assertThat(strategy.getRetryInterval(response, 10, null).toMilliseconds())
         .isBetween(64000L, 72000L);
+  }
+
+  @Test
+  public void customMaxBackoffWaitMs() {
+    HttpRequestRetryStrategy strategy = new ExponentialHttpRequestRetryStrategy(10, 5000L);
+    BasicHttpResponse response = new BasicHttpResponse(503, "Oopsie");
+
+    // execCount=1: base 1000ms, not capped
+    assertThat(strategy.getRetryInterval(response, 1, null).toMilliseconds())
+        .isBetween(1000L, 1100L);
+    // execCount=2: base 2000ms, not capped
+    assertThat(strategy.getRetryInterval(response, 2, null).toMilliseconds())
+        .isBetween(2000L, 2200L);
+    // execCount=3: base 4000ms, not capped
+    assertThat(strategy.getRetryInterval(response, 3, null).toMilliseconds())
+        .isBetween(4000L, 4400L);
+    // execCount=4: would be 8000ms, capped to 5000ms + up to 10% jitter
+    assertThat(strategy.getRetryInterval(response, 4, null).toMilliseconds())
+        .isBetween(5000L, 5500L);
+    // execCount=5+: stays capped
+    assertThat(strategy.getRetryInterval(response, 5, null).toMilliseconds())
+        .isBetween(5000L, 5500L);
+    assertThat(strategy.getRetryInterval(response, 10, null).toMilliseconds())
+        .isBetween(5000L, 5500L);
+  }
+
+  @Test
+  public void retryAfterHeaderTakesPriorityWithCustomMaxBackoff() {
+    HttpRequestRetryStrategy strategy = new ExponentialHttpRequestRetryStrategy(10, 5000L);
+    HttpResponse response = new BasicHttpResponse(503, "Oopsie");
+    response.setHeader(HttpHeaders.RETRY_AFTER, "60");
+
+    // Retry-After header (60 seconds) should take priority over the 5-second max backoff
+    assertThat(strategy.getRetryInterval(response, 4, null).toSeconds()).isEqualTo(60L);
   }
 
   @Test
