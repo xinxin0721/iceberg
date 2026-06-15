@@ -55,6 +55,25 @@ class TestFileFormat {
         {"", null},
         {" ", null},
         {null, null},
+        // Query string (presigned URLs)
+        {"s3://bucket/data/file.parquet?X-Amz-Signature=abc", FileFormat.PARQUET},
+        {"file.avro?token=xyz&expires=123", FileFormat.AVRO},
+        {"dir/file.orc?sig=abc", FileFormat.ORC},
+        {"v1.metadata.json?etag=abc", FileFormat.METADATA},
+        // Fragment
+        {"file.parquet#etag", FileFormat.PARQUET},
+        {"v1.metadata.json#etag", FileFormat.METADATA},
+        {"dir/file.puffin#fragment", FileFormat.PUFFIN},
+        // Query string + fragment
+        {"file.parquet?sig=abc#etag", FileFormat.PARQUET},
+        {"s3://bucket/file.metadata.json?token=xyz#etag", FileFormat.METADATA},
+        // Query string / fragment without recognized extension
+        {"file.csv?sig=abc", null},
+        {"file?sig=abc", null},
+        {"file#fragment", null},
+        // Empty query string / fragment
+        {"file.parquet?", FileFormat.PARQUET},
+        {"file.parquet#", FileFormat.PARQUET},
       };
 
   @ParameterizedTest

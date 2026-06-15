@@ -62,11 +62,22 @@ public enum FileFormat {
       return null;
     }
 
+    // ignore query string and fragment (e.g. presigned URLs like
+    // "file.parquet?X-Amz-Signature=abc" or "v1.metadata.json#etag")
+    int effectiveLength = filename.length();
+    for (int i = 0; i < filename.length(); i++) {
+      char c = filename.charAt(i);
+      if (c == '?' || c == '#') {
+        effectiveLength = i;
+        break;
+      }
+    }
+
     for (FileFormat format : VALUES) {
-      int extStart = filename.length() - format.ext.length();
+      int extStart = effectiveLength - format.ext.length();
       if (extStart > 0
           && Comparators.charSequences()
-                  .compare(format.ext, filename.subSequence(extStart, filename.length()))
+                  .compare(format.ext, filename.subSequence(extStart, effectiveLength))
               == 0) {
         return format;
       }
