@@ -255,4 +255,142 @@ public class TestKafkaMetadataTransform {
       assertThat(result.keySchema()).isEqualTo(record.keySchema());
     }
   }
+
+  @Test
+  @DisplayName("should include key in top-level struct when include_key is true")
+  public void testIncludeKeyWithStruct() {
+    SinkRecord record =
+        new SinkRecord(
+            TOPIC,
+            PARTITION,
+            KEY_SCHEMA,
+            KEY_VALUE,
+            SCHEMA,
+            VALUE_STRUCT,
+            OFFSET,
+            TIMESTAMP,
+            TimestampType.CREATE_TIME);
+    try (KafkaMetadataTransform smt = new KafkaMetadataTransform()) {
+      smt.configure(ImmutableMap.of("include_key", "true"));
+      SinkRecord result = smt.apply(record);
+      Struct value = (Struct) result.value();
+      assertThat(value.get("_kafka_metadata_key")).isEqualTo(KEY_VALUE);
+      assertThat(value.schema().field("_kafka_metadata_key").schema())
+          .isEqualTo(Schema.OPTIONAL_STRING_SCHEMA);
+    }
+  }
+
+  @Test
+  @DisplayName("should not include key field when key is null")
+  public void testIncludeKeyNullKeyWithStruct() {
+    SinkRecord record =
+        new SinkRecord(
+            TOPIC,
+            PARTITION,
+            null,
+            null,
+            SCHEMA,
+            VALUE_STRUCT,
+            OFFSET,
+            TIMESTAMP,
+            TimestampType.CREATE_TIME);
+    try (KafkaMetadataTransform smt = new KafkaMetadataTransform()) {
+      smt.configure(ImmutableMap.of("include_key", "true"));
+      SinkRecord result = smt.apply(record);
+      Struct value = (Struct) result.value();
+      assertThat(value.get("_kafka_metadata_key")).isNull();
+    }
+  }
+
+  @Test
+  @DisplayName("should include key in nested struct when include_key is true")
+  public void testIncludeKeyNestedStruct() {
+    SinkRecord record =
+        new SinkRecord(
+            TOPIC,
+            PARTITION,
+            KEY_SCHEMA,
+            KEY_VALUE,
+            SCHEMA,
+            VALUE_STRUCT,
+            OFFSET,
+            TIMESTAMP,
+            TimestampType.CREATE_TIME);
+    try (KafkaMetadataTransform smt = new KafkaMetadataTransform()) {
+      smt.configure(ImmutableMap.of("nested", "true", "include_key", "true"));
+      SinkRecord result = smt.apply(record);
+      Struct value = (Struct) result.value();
+      Struct metadata = (Struct) value.get("_kafka_metadata");
+      assertThat(metadata.get("key")).isEqualTo(KEY_VALUE);
+      assertThat(metadata.schema().field("key").schema())
+          .isEqualTo(Schema.OPTIONAL_STRING_SCHEMA);
+    }
+  }
+
+  @Test
+  @DisplayName("should include key in top-level map when include_key is true")
+  public void testIncludeKeyWithMap() {
+    SinkRecord record =
+        new SinkRecord(
+            TOPIC,
+            PARTITION,
+            KEY_SCHEMA,
+            KEY_VALUE,
+            null,
+            VALUE_MAP,
+            OFFSET,
+            TIMESTAMP,
+            TimestampType.CREATE_TIME);
+    try (KafkaMetadataTransform smt = new KafkaMetadataTransform()) {
+      smt.configure(ImmutableMap.of("include_key", "true"));
+      SinkRecord result = smt.apply(record);
+      Map<?, ?> value = (Map<?, ?>) result.value();
+      assertThat(value.get("_kafka_metadata_key")).isEqualTo(KEY_VALUE);
+    }
+  }
+
+  @Test
+  @DisplayName("should not include key in map when key is null")
+  public void testIncludeKeyNullKeyWithMap() {
+    SinkRecord record =
+        new SinkRecord(
+            TOPIC,
+            PARTITION,
+            null,
+            null,
+            null,
+            VALUE_MAP,
+            OFFSET,
+            TIMESTAMP,
+            TimestampType.CREATE_TIME);
+    try (KafkaMetadataTransform smt = new KafkaMetadataTransform()) {
+      smt.configure(ImmutableMap.of("include_key", "true"));
+      SinkRecord result = smt.apply(record);
+      Map<?, ?> value = (Map<?, ?>) result.value();
+      assertThat(value).doesNotContainKey("_kafka_metadata_key");
+    }
+  }
+
+  @Test
+  @DisplayName("should include key in nested map when include_key is true")
+  public void testIncludeKeyNestedMap() {
+    SinkRecord record =
+        new SinkRecord(
+            TOPIC,
+            PARTITION,
+            KEY_SCHEMA,
+            KEY_VALUE,
+            null,
+            VALUE_MAP,
+            OFFSET,
+            TIMESTAMP,
+            TimestampType.CREATE_TIME);
+    try (KafkaMetadataTransform smt = new KafkaMetadataTransform()) {
+      smt.configure(ImmutableMap.of("nested", "true", "include_key", "true"));
+      SinkRecord result = smt.apply(record);
+      Map<?, ?> value = (Map<?, ?>) result.value();
+      Map<?, ?> metadata = (Map<?, ?>) value.get("_kafka_metadata");
+      assertThat(metadata.get("key")).isEqualTo(KEY_VALUE);
+    }
+  }
 }

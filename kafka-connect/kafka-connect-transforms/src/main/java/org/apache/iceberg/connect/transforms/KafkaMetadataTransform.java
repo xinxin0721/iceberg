@@ -93,9 +93,11 @@ public class KafkaMetadataTransform implements Transformation<SinkRecord> {
   private static final String PARTITION = "partition";
   private static final String OFFSET = "offset";
   private static final String TIMESTAMP = "timestamp";
+  private static final String KEY = "key";
   private static final String EXTERNAL_KAFKA_METADATA = "external_field";
   private static final String KEY_METADATA_FIELD_NAME = "field_name";
   private static final String KEY_METADATA_IS_NESTED = "nested";
+  private static final String KEY_INCLUDE_KEY = "include_key";
   private static final String DEFAULT_METADATA_FIELD_NAME = "_kafka_metadata";
   private static RecordAppender recordAppender;
 
@@ -118,7 +120,13 @@ public class KafkaMetadataTransform implements Transformation<SinkRecord> {
               ConfigDef.Type.STRING,
               null,
               ConfigDef.Importance.LOW,
-              "key,value representing a String to be injected on Kafka metadata (e.g. Cluster)");
+              "key,value representing a String to be injected on Kafka metadata (e.g. Cluster)")
+          .define(
+              KEY_INCLUDE_KEY,
+              ConfigDef.Type.BOOLEAN,
+              false,
+              ConfigDef.Importance.LOW,
+              "(true/false) to include the Kafka record key as a String metadata field");
 
   private static RecordAppender getRecordAppender(Map<String, ?> props) {
     SimpleConfig config = new SimpleConfig(CONFIG_DEF, props);
@@ -129,6 +137,7 @@ public class KafkaMetadataTransform implements Transformation<SinkRecord> {
     RecordAppender externalFieldAppender;
     String metadataFieldName = config.getString(KEY_METADATA_FIELD_NAME);
     Boolean nestedMetadata = config.getBoolean(KEY_METADATA_IS_NESTED);
+    boolean includeKey = config.getBoolean(KEY_INCLUDE_KEY);
 
     String topicFieldName;
     String partitionFieldName;
@@ -145,6 +154,9 @@ public class KafkaMetadataTransform implements Transformation<SinkRecord> {
           .field(PARTITION, Schema.INT32_SCHEMA)
           .field(OFFSET, Schema.INT64_SCHEMA)
           .field(TIMESTAMP, Schema.OPTIONAL_INT64_SCHEMA);
+      if (includeKey) {
+        nestedSchemaBuilder.field(KEY, Schema.OPTIONAL_STRING_SCHEMA);
+      }
       externalFieldAppender.addToSchema(nestedSchemaBuilder);
 
       Schema nestedSchema = nestedSchemaBuilder.build();
@@ -164,6 +176,9 @@ public class KafkaMetadataTransform implements Transformation<SinkRecord> {
           if (record.timestamp() != null) {
             nested.put(TIMESTAMP, record.timestamp());
           }
+          if (includeKey && record.key() != null) {
+            nested.put(KEY, String.valueOf(record.key()));
+          }
           externalFieldAppender.addToStruct(record, nested);
           struct.put(metadataFieldName, nested);
         }
@@ -177,6 +192,9 @@ public class KafkaMetadataTransform implements Transformation<SinkRecord> {
           if (record.timestamp() != null) {
             nested.put(TIMESTAMP, record.timestamp());
           }
+          if (includeKey && record.key() != null) {
+            nested.put(KEY, String.valueOf(record.key()));
+          }
           externalFieldAppender.addToMap(record, nested);
           map.put(metadataFieldName, nested);
         }
@@ -188,6 +206,7 @@ public class KafkaMetadataTransform implements Transformation<SinkRecord> {
       partitionFieldName = namer.apply(PARTITION);
       offsetFieldName = namer.apply(OFFSET);
       timestampFieldName = namer.apply(TIMESTAMP);
+      String keyFieldName = namer.apply(KEY);
 
       externalFieldAppender =
           getExternalFieldAppender(config.getString(EXTERNAL_KAFKA_METADATA), namer);
@@ -199,6 +218,9 @@ public class KafkaMetadataTransform implements Transformation<SinkRecord> {
               .field(partitionFieldName, Schema.INT32_SCHEMA)
               .field(offsetFieldName, Schema.INT64_SCHEMA)
               .field(timestampFieldName, Schema.OPTIONAL_INT64_SCHEMA);
+          if (includeKey) {
+            builder.field(keyFieldName, Schema.OPTIONAL_STRING_SCHEMA);
+          }
           externalFieldAppender.addToSchema(builder);
         }
 
@@ -210,6 +232,9 @@ public class KafkaMetadataTransform implements Transformation<SinkRecord> {
           if (record.timestamp() != null) {
             struct.put(timestampFieldName, record.timestamp());
           }
+          if (includeKey && record.key() != null) {
+            struct.put(keyFieldName, String.valueOf(record.key()));
+          }
           externalFieldAppender.addToStruct(record, struct);
         }
 
@@ -220,6 +245,9 @@ public class KafkaMetadataTransform implements Transformation<SinkRecord> {
           map.put(offsetFieldName, record.kafkaOffset());
           if (record.timestamp() != null) {
             map.put(timestampFieldName, record.timestamp());
+          }
+          if (includeKey && record.key() != null) {
+            map.put(keyFieldName, String.valueOf(record.key()));
           }
           externalFieldAppender.addToMap(record, map);
         }
