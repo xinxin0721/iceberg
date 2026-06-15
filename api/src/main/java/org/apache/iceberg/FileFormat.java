@@ -62,11 +62,20 @@ public enum FileFormat {
       return null;
     }
 
+    // Find the effective end of the path, ignoring query string and fragment
+    int end = filename.length();
+    for (int i = 0; i < end; i++) {
+      char c = filename.charAt(i);
+      if (c == '?' || c == '#') {
+        end = i;
+        break;
+      }
+    }
+
     for (FileFormat format : VALUES) {
-      int extStart = filename.length() - format.ext.length();
+      int extStart = end - format.ext.length();
       if (extStart > 0
-          && Comparators.charSequences()
-                  .compare(format.ext, filename.subSequence(extStart, filename.length()))
+          && Comparators.charSequences().compare(format.ext, filename.subSequence(extStart, end))
               == 0) {
         return format;
       }

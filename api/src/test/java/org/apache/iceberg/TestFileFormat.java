@@ -45,6 +45,20 @@ class TestFileFormat {
         {"x.parquet", FileFormat.PARQUET},
         {"x.avro", FileFormat.AVRO},
         {"x.metadata.json", FileFormat.METADATA},
+        // URLs with query string
+        {"s3://bucket/data/file.parquet?X-Amz-Signature=abc", FileFormat.PARQUET},
+        {"s3://bucket/data/file.orc?X-Amz-Expires=3600&X-Amz-Signature=xyz", FileFormat.ORC},
+        {"https://storage.googleapis.com/bucket/file.avro?generation=123", FileFormat.AVRO},
+        {"s3://bucket/v1.metadata.json?versionId=abc", FileFormat.METADATA},
+        {"s3://bucket/file.puffin?token=xyz", FileFormat.PUFFIN},
+        // URLs with fragment
+        {"s3://bucket/data/file.parquet#etag", FileFormat.PARQUET},
+        {"abfs://container/v1.metadata.json#snapshot", FileFormat.METADATA},
+        // URLs with both query string and fragment
+        {"s3://bucket/file.avro?X-Amz-Signature=abc#part", FileFormat.AVRO},
+        // Query string with no recognized extension
+        {"s3://bucket/file.csv?X-Amz-Signature=abc", null},
+        {"s3://bucket/file?token=xyz", null},
         // Unsupported formats
         {"file.csv", null},
         {"dir/file.csv", null},
